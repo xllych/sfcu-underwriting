@@ -46,6 +46,8 @@ DEMO = [
     ("2026-11-19", "Online purchase", -100, "Expense", "Shopping"),
     ("2026-11-20", "Returned purchase", 50, "Excluded", "Refund or return"),
     ("2026-11-25", "Student loan payment", -180, "Expense", "Debt payment"),
+    ("2026-11-27", "Unidentified incoming transfer", 120, "Review", ""),
+    ("2026-11-28", "Unidentified outgoing payment", -75, "Review", ""),
 ]
 
 
@@ -61,6 +63,7 @@ def replace_case(frame: pd.DataFrame) -> None:
     st.session_state.pop("excel_fingerprint", None)
     st.session_state.pop("csv_filename", None)
     st.session_state.pop("csv_fingerprint", None)
+    st.session_state.pop("review_prompted_for", None)
 
 
 def normalize(frame: pd.DataFrame) -> pd.DataFrame:
@@ -95,6 +98,52 @@ if "transactions" not in st.session_state:
     st.session_state.transactions = pd.DataFrame(DEMO, columns=COLUMNS)
 if "editor_version" not in st.session_state:
     st.session_state.editor_version = 0
+if "review_notes" not in st.session_state:
+    st.session_state.review_notes = {}
+
+
+@st.dialog("Review uncertain transaction")
+def review_dialog():
+    """One transaction at a time; never assume whether a transfer is income."""
+    data = st.session_state.transactions
+    pending = data.index[data["Type"].eq("Review")].tolist()
+    if not pending:
+        st.success("No transactions marked Review.")
+        if st.button("Close"):
+            st.rerun()
+        return
+    idx = pending[0]
+    r = data.loc[idx]
+    st.write(f"**{r['Description']}** · {r['Date']} · ${float(r['Amount']):,.2f}")
+    st.caption(f"{len(pending)} transaction(s) still need a decision. Verify against supporting documentation.")
+    decision = st.selectbox("How should this transaction be treated?", [
+        "Keep for review", "Income", "Expense", "Excluded"
+    ])
+    categories = {
+        "Income": ["Payroll", "Benefits or pension", "Interest", "Other verified income"],
+        "Expense": ["Housing", "Groceries", "Dining", "Utilities", "Transportation", "Insurance", "Medical", "Shopping", "Subscriptions", "Debt payment", "Other spending"],
+        "Excluded": ["Transfer between own accounts", "Refund or return", "Reimbursement", "Duplicate", "Other excluded"],
+    }
+    category = st.selectbox("Reason / category", categories.get(decision, ["Unresolved"]))
+    note = st.text_input("Reviewer note (recommended)", placeholder="Why was this classification selected?")
+    amount = float(r["Amount"])
+    valid = not ((decision == "Income" and amount <= 0) or (decision == "Expense" and amount >= 0)
+                 or (decision == "Excluded" and category in ("Refund or return", "Reimbursement") and amount <= 0))
+    if not valid:
+        st.error("The selected classification conflicts with the transaction's amount sign.")
+    if st.button("Save decision and continue", type="primary", disabled=not valid):
+        if decision != "Keep for review":
+            st.session_state.transactions.at[idx, "Type"] = decision
+            st.session_state.transactions.at[idx, "Category"] = category
+            st.session_state.review_notes[str(idx)] = note
+            st.session_state.editor_version += 1
+            for key in ("excel_bytes", "excel_filename", "excel_fingerprint"):
+                st.session_state.pop(key, None)
+        st.session_state.review_prompted_for = None
+        st.rerun()
+    if st.button("Review later"):
+        st.rerun()
+
 
 with st.sidebar:
     st.header("Case setup")
@@ -136,6 +185,14 @@ edited = st.data_editor(
         "Amount": st.column_config.NumberColumn("Amount", format="$%.2f"),
     },
 )
+
+# Synchronize the current editor before opening a review dialog.
+# Preserve the edited table when a modal decision causes a rerun.
+if not edited.reset_index(drop=True).equals(st.session_state.transactions.reset_index(drop=True)):
+    st.session_state.transactions = edited.reset_index(drop=True).copy()
+
+if st.button("Review uncertain transactions", type="primary"):
+    review_dialog()
 
 try:
     df = normalize(edited)
