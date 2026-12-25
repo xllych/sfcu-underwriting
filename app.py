@@ -298,11 +298,19 @@ try:
         for key in ("excel_bytes", "excel_filename", "excel_fingerprint"):
             st.session_state.pop(key, None)
 
-    pdf_blocked = bool(st.session_state.get("pdf_needs_verification") and not st.session_state.get("pdf_verified",False))
-    if pdf_blocked:
-        st.error("Confirm PDF extraction verification above before preparing Excel.")
-    if template_bytes is not None:
-        if st.button("Prepare SFCU Expense Ratio Excel", disabled=pdf_blocked or review>0):
+pdf_blocked = bool(st.session_state.get("pdf_needs_verification") and not st.session_state.get("pdf_verified", False))
+
+if pdf_blocked:
+    st.error("Confirm PDF extraction verification above before preparing Excel.")
+
+    # Temporary diagnostics
+        st.write("PDF blocked:", pdf_blocked)
+        st.write("Review count:", review)
+        st.write("PDF needs verification:", st.session_state.get("pdf_needs_verification"))
+        st.write("PDF verified:", st.session_state.get("pdf_verified"))
+
+if template_bytes is not None:
+    if st.button("Prepare SFCU Expense Ratio Excel", disabled=pdf_blocked or review > 0):
             try:
                 with tempfile.TemporaryDirectory() as tmp:
                     template_path = Path(tmp) / "blank_template.xlsx"
