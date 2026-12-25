@@ -254,7 +254,6 @@ try:
         (sub.Type == "Review")
         | ((sub.Type == "Expense") & (sub.Amount >= 0))
         | ((sub.Type == "Income") & (sub.Amount <= 0))
-        | ((sub.Type == "Excluded") & (sub.Amount > 0) & ~sub.Category.str.strip().str.lower().isin(REFUNDS))
     ).sum())
 
     st.subheader("3 · Monthly averages")
@@ -272,6 +271,9 @@ try:
         st.warning("Refunds exceed recorded expenses. Verify the transaction classifications.")
     if review:
         st.warning("Unresolved or inconsistent transactions remain. Resolve them before relying on the export.")
+    excluded_other = sub.loc[(sub.Type == "Excluded") & ~sub.Category.str.strip().str.lower().isin(REFUNDS)]
+    if not excluded_other.empty:
+        st.info(f"{len(excluded_other)} excluded transaction(s) are not refunds/reimbursements. These are excluded from income and expenses; verify that their categories (such as internal transfers) are appropriate.")
 
     st.subheader("4 · Export")
     csv_data = df.drop(columns="month").copy()
@@ -298,19 +300,15 @@ try:
         for key in ("excel_bytes", "excel_filename", "excel_fingerprint"):
             st.session_state.pop(key, None)
 
-pdf_blocked = bool(st.session_state.get("pdf_needs_verification") and not st.session_state.get("pdf_verified", False))
-
-if pdf_blocked:
-    st.error("Confirm PDF extraction verification above before preparing Excel.")
-
-    # Temporary diagnostics
-        st.write("PDF blocked:", pdf_blocked)
-        st.write("Review count:", review)
-        st.write("PDF needs verification:", st.session_state.get("pdf_needs_verification"))
-        st.write("PDF verified:", st.session_state.get("pdf_verified"))
-
-if template_bytes is not None:
-    if st.button("Prepare SFCU Expense Ratio Excel", disabled=pdf_blocked or review > 0):
+    pdf_blocked = bool(
+        st.session_state.get("pdf_needs_verification")
+        and not st.session_state.get("pdf_verified", False)
+    )
+    if pdf_blocked:
+        st.error("Confirm PDF extraction verification above before preparing Excel.")
+    st.caption(f"Export checks: PDF verification {'pending' if pdf_blocked else 'complete / not required'}; {review} unresolved or inconsistent transaction(s).")
+    if template_bytes is not None:
+        if st.button("Prepare SFCU Expense Ratio Excel", disabled=pdf_blocked or review > 0):
             try:
                 with tempfile.TemporaryDirectory() as tmp:
                     template_path = Path(tmp) / "blank_template.xlsx"
