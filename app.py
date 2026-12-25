@@ -1,91 +1,249 @@
+"""SFCU expense ratio review — synthetic-data public demonstration only."""
+import hashlib
 import io
 import tempfile
-from pathlib import Path
 from datetime import datetime
+from pathlib import Path
 from types import SimpleNamespace
+from uuid import uuid4
+
 import pandas as pd
 import streamlit as st
 from sfcu_expense_export import export_sfcu
 
-st.set_page_config(page_title='SFCU | Expense Ratio Review',page_icon='📊',layout='wide')
-st.title('SFCU · Expense Ratio Review')
-st.caption('DEMO ONLY · Synthetic data or de-identified CSVs. Do not upload real borrower information to this public demo.')
+st.set_page_config(page_title="SFCU | Expense Ratio Review", page_icon="📊", layout="wide")
+st.title("SFCU · Expense Ratio Review")
+st.caption("DEMO ONLY · Use synthetic data or fully de-identified CSVs. Never upload real borrower information to this public app.")
 
+COLUMNS = ["Date", "Description", "Amount", "Type", "Category"]
+KINDS = ["Income", "Expense", "Excluded", "Review"]
+REFUNDS = {"refund or return", "reimbursement", "reimbursements", "refund", "refunds"}
 DEMO = [
-('2026-09-02','Payroll deposit',3200,'Income','Payroll'),('2026-09-03','Apartment rent',-1250,'Expense','Housing'),('2026-09-05','Groceries',-245,'Expense','Groceries'),('2026-09-08','Utility bill',-105,'Expense','Utilities'),('2026-09-11','Transit pass',-85,'Expense','Transportation'),('2026-09-15','Restaurant',-95,'Expense','Dining'),('2026-09-19','Online purchase',-110,'Expense','Shopping'),('2026-09-20','Returned purchase',60,'Excluded','Refund or return'),('2026-09-25','Student loan payment',-180,'Expense','Debt payment'),
-('2026-10-02','Payroll deposit',3200,'Income','Payroll'),('2026-10-03','Apartment rent',-1250,'Expense','Housing'),('2026-10-05','Groceries',-265,'Expense','Groceries'),('2026-10-08','Utility bill',-110,'Expense','Utilities'),('2026-10-11','Transit pass',-85,'Expense','Transportation'),('2026-10-15','Restaurant',-125,'Expense','Dining'),('2026-10-19','Online purchase',-90,'Expense','Shopping'),('2026-10-20','Purchase reimbursement',45,'Excluded','Reimbursement'),('2026-10-25','Student loan payment',-180,'Expense','Debt payment'),
-('2026-11-02','Payroll deposit',3200,'Income','Payroll'),('2026-11-03','Apartment rent',-1250,'Expense','Housing'),('2026-11-05','Groceries',-250,'Expense','Groceries'),('2026-11-08','Utility bill',-108,'Expense','Utilities'),('2026-11-11','Transit pass',-85,'Expense','Transportation'),('2026-11-15','Restaurant',-105,'Expense','Dining'),('2026-11-19','Online purchase',-100,'Expense','Shopping'),('2026-11-20','Returned purchase',50,'Excluded','Refund or return'),('2026-11-25','Student loan payment',-180,'Expense','Debt payment')]
-COLUMNS=['Date','Description','Amount','Type','Category']
-if 'transactions' not in st.session_state:
-    st.session_state.transactions=pd.DataFrame(DEMO,columns=COLUMNS)
-with st.sidebar:
-    st.header('Case setup')
-    applicant=st.text_input('Applicant label','Demo Applicant')
-    note=st.text_input('Note number','DEMO-001')
-    st.info('Public demo: do not enter identifying borrower names or account numbers.')
-    if st.button('Reset synthetic sample'):
-        st.session_state.transactions=pd.DataFrame(DEMO,columns=COLUMNS)
-        st.rerun()
-    uploaded=st.file_uploader('Optional de-identified transactions CSV',type=['csv'],help='Required columns: Date, Description, Amount, Type, Category. Negative amounts represent expenses.')
-    if uploaded is not None and st.button('Load CSV'):
-        try:
-            data=pd.read_csv(uploaded)
-            if not set(COLUMNS).issubset(data.columns):
-                raise ValueError('Missing required columns: '+', '.join(set(COLUMNS)-set(data.columns)))
-            data=data[COLUMNS].copy()
-            data['Date']=pd.to_datetime(data['Date'],errors='raise').dt.strftime('%Y-%m-%d')
-            data['Amount']=pd.to_numeric(data['Amount'],errors='raise')
-            st.session_state.transactions=data
-            st.rerun()
-        except Exception as exc: st.error(str(exc))
+    ("2026-09-02", "Payroll deposit", 3200, "Income", "Payroll"),
+    ("2026-09-03", "Apartment rent", -1250, "Expense", "Housing"),
+    ("2026-09-05", "Groceries", -245, "Expense", "Groceries"),
+    ("2026-09-08", "Utility bill", -105, "Expense", "Utilities"),
+    ("2026-09-11", "Transit pass", -85, "Expense", "Transportation"),
+    ("2026-09-15", "Restaurant", -95, "Expense", "Dining"),
+    ("2026-09-19", "Online purchase", -110, "Expense", "Shopping"),
+    ("2026-09-20", "Returned purchase", 60, "Excluded", "Refund or return"),
+    ("2026-09-25", "Student loan payment", -180, "Expense", "Debt payment"),
+    ("2026-10-02", "Payroll deposit", 3200, "Income", "Payroll"),
+    ("2026-10-03", "Apartment rent", -1250, "Expense", "Housing"),
+    ("2026-10-05", "Groceries", -265, "Expense", "Groceries"),
+    ("2026-10-08", "Utility bill", -110, "Expense", "Utilities"),
+    ("2026-10-11", "Transit pass", -85, "Expense", "Transportation"),
+    ("2026-10-15", "Restaurant", -125, "Expense", "Dining"),
+    ("2026-10-19", "Online purchase", -90, "Expense", "Shopping"),
+    ("2026-10-20", "Purchase reimbursement", 45, "Excluded", "Reimbursement"),
+    ("2026-10-25", "Student loan payment", -180, "Expense", "Debt payment"),
+    ("2026-11-02", "Payroll deposit", 3200, "Income", "Payroll"),
+    ("2026-11-03", "Apartment rent", -1250, "Expense", "Housing"),
+    ("2026-11-05", "Groceries", -250, "Expense", "Groceries"),
+    ("2026-11-08", "Utility bill", -108, "Expense", "Utilities"),
+    ("2026-11-11", "Transit pass", -85, "Expense", "Transportation"),
+    ("2026-11-15", "Restaurant", -105, "Expense", "Dining"),
+    ("2026-11-19", "Online purchase", -100, "Expense", "Shopping"),
+    ("2026-11-20", "Returned purchase", 50, "Excluded", "Refund or return"),
+    ("2026-11-25", "Student loan payment", -180, "Expense", "Debt payment"),
+]
 
-st.subheader('1 · Review and classify transactions')
-st.write('Edit **Type** and **Category** directly. Expense amounts are negative; refunds/reimbursements are positive and should be classified as Excluded.')
-edited=st.data_editor(st.session_state.transactions,num_rows='dynamic',hide_index=True,use_container_width=True,key='editor',column_config={'Type':st.column_config.SelectboxColumn('Type',options=['Income','Expense','Excluded','Review'],required=True),'Amount':st.column_config.NumberColumn('Amount',format='$%.2f')})
+
+def new_filename(stem: str, extension: str) -> str:
+    return f"{stem}_{datetime.now():%Y%m%d_%H%M%S}_{uuid4().hex[:8]}.{extension}"
+
+
+def replace_case(frame: pd.DataFrame) -> None:
+    st.session_state.transactions = frame.reset_index(drop=True)
+    st.session_state.editor_version += 1
+    st.session_state.pop("excel_bytes", None)
+    st.session_state.pop("excel_filename", None)
+    st.session_state.pop("excel_fingerprint", None)
+    st.session_state.pop("csv_filename", None)
+    st.session_state.pop("csv_fingerprint", None)
+
+
+def normalize(frame: pd.DataFrame) -> pd.DataFrame:
+    data = frame[COLUMNS].copy()
+    if data.empty:
+        raise ValueError("Add at least one transaction.")
+    if data[COLUMNS[:3]].isna().any().any():
+        raise ValueError("Every transaction needs a date, description, and amount.")
+    data["Date"] = pd.to_datetime(data["Date"], errors="raise")
+    data["Amount"] = pd.to_numeric(data["Amount"], errors="raise")
+    if not data["Amount"].map(lambda x: pd.notna(x) and abs(x) != float("inf")).all():
+        raise ValueError("Amounts must be finite numbers.")
+    data["Type"] = data["Type"].fillna("Review")
+    data["Category"] = data["Category"].fillna("").astype(str)
+    if not data["Type"].isin(KINDS).all():
+        raise ValueError("Type must be Income, Expense, Excluded, or Review.")
+    data["month"] = data["Date"].dt.strftime("%Y-%m")
+    return data
+
+
+def fingerprint(data: pd.DataFrame, months: list[str], applicant: str, note: str, template_bytes: bytes | None) -> str:
+    canonical = data[COLUMNS].copy()
+    canonical["Date"] = canonical["Date"].dt.strftime("%Y-%m-%d")
+    content = canonical.to_csv(index=False).encode("utf-8")
+    content += repr((sorted(months), applicant, note)).encode("utf-8")
+    if template_bytes is not None:
+        content += hashlib.sha256(template_bytes).digest()
+    return hashlib.sha256(content).hexdigest()
+
+
+if "transactions" not in st.session_state:
+    st.session_state.transactions = pd.DataFrame(DEMO, columns=COLUMNS)
+if "editor_version" not in st.session_state:
+    st.session_state.editor_version = 0
+
+with st.sidebar:
+    st.header("Case setup")
+    applicant = st.text_input("Applicant label", "Demo Applicant")
+    note = st.text_input("Note number", "DEMO-001")
+    st.info("Public demo: do not enter identifying names, account numbers, or actual borrower records.")
+    if st.button("Reset synthetic sample"):
+        replace_case(pd.DataFrame(DEMO, columns=COLUMNS))
+        st.rerun()
+
+    uploaded = st.file_uploader(
+        "Optional de-identified transactions CSV",
+        type=["csv"],
+        help="Columns: Date, Description, Amount, Type, Category. Negative amounts represent expenses.",
+    )
+    if uploaded is not None and st.button("Load CSV"):
+        try:
+            incoming = pd.read_csv(io.BytesIO(uploaded.getvalue()))
+            missing = set(COLUMNS) - set(incoming.columns)
+            if missing:
+                raise ValueError("Missing required columns: " + ", ".join(sorted(missing)))
+            validated = normalize(incoming[COLUMNS])
+            validated["Date"] = validated["Date"].dt.strftime("%Y-%m-%d")
+            replace_case(validated[COLUMNS])
+            st.rerun()
+        except Exception as exc:
+            st.error(f"Could not load CSV: {exc}")
+
+st.subheader("1 · Review and classify transactions")
+st.write("Edit **Type** and **Category** directly. Expenses are negative; positive refunds/reimbursements are classified as Excluded.")
+edited = st.data_editor(
+    st.session_state.transactions,
+    num_rows="dynamic",
+    hide_index=True,
+    use_container_width=True,
+    key=f"editor_{st.session_state.editor_version}",
+    column_config={
+        "Type": st.column_config.SelectboxColumn("Type", options=KINDS, required=True),
+        "Amount": st.column_config.NumberColumn("Amount", format="$%.2f"),
+    },
+)
+
 try:
-    df=edited.copy()
-    df['Date']=pd.to_datetime(df['Date'],errors='raise')
-    df['Amount']=pd.to_numeric(df['Amount'],errors='raise')
-    df['Type']=df['Type'].fillna('Review')
-    df['Category']=df['Category'].fillna('')
-    df['month']=df['Date'].dt.strftime('%Y-%m')
-    allmonths=sorted(df['month'].unique())
-    selected=st.multiselect('2 · Months to average',allmonths,default=allmonths)
-    if not selected: st.warning('Select at least one month.');st.stop()
-    sub=df[df['month'].isin(selected)].copy()
-    income=sub.loc[(sub.Type=='Income')&(sub.Amount>0),'Amount'].sum()/len(selected)
-    gross_exp=-sub.loc[(sub.Type=='Expense')&(sub.Amount<0),'Amount'].sum()/len(selected)
-    refunds=sub.loc[(sub.Type=='Excluded')&(sub.Amount>0)&sub.Category.str.strip().str.lower().isin(['refund or return','reimbursement','reimbursements','refund','refunds']),'Amount'].sum()/len(selected)
-    net_exp=gross_exp-refunds
-    surplus=income-net_exp
-    ratio=net_exp/income if income>0 else None
-    review=int(((sub.Type=='Review')|((sub.Type=='Expense')&(sub.Amount>=0))|((sub.Type=='Income')&(sub.Amount<=0))).sum())
-    st.subheader('3 · Monthly averages')
-    a,b,c,d=st.columns(4)
-    a.metric('Monthly income',f'${income:,.2f}')
-    b.metric('Expenses after refunds',f'${net_exp:,.2f}')
-    c.metric('Monthly surplus',f'${surplus:,.2f}')
-    d.metric('Expense / income',f'{ratio:.1%}' if ratio is not None else 'N/A')
-    st.caption(f'Gross expenses ${gross_exp:,.2f} − refunds/reimbursements ${refunds:,.2f} = adjusted expenses ${net_exp:,.2f}. {review} transaction(s) require review. All values are monthly averages across {len(selected)} selected month(s).')
-    st.subheader('4 · Export')
-    csv=df.drop(columns='month').to_csv(index=False).encode('utf-8-sig')
-    st.download_button('Download reviewed transactions (CSV)',csv,file_name='SFCU_reviewed_transactions.csv',mime='text/csv')
-    st.caption('For the exact SFCU Expense Ratio Excel layout, upload a blank copy of the original loan application workbook below.')
-    template=st.file_uploader('Blank SFCU template (.xlsx)',type=['xlsx'])
-    if template:
-        if st.button('Prepare SFCU Expense Ratio Excel'):
+    df = normalize(edited)
+    allmonths = sorted(df["month"].unique().tolist())
+    selected = st.multiselect("2 · Months to average", allmonths, default=allmonths)
+    if not selected:
+        st.warning("Select at least one month.")
+        st.stop()
+
+    sub = df[df["month"].isin(selected)].copy()
+    income = sub.loc[(sub.Type == "Income") & (sub.Amount > 0), "Amount"].sum() / len(selected)
+    gross_exp = -sub.loc[(sub.Type == "Expense") & (sub.Amount < 0), "Amount"].sum() / len(selected)
+    refunds = sub.loc[
+        (sub.Type == "Excluded") & (sub.Amount > 0) & sub.Category.str.strip().str.lower().isin(REFUNDS),
+        "Amount",
+    ].sum() / len(selected)
+    net_exp = gross_exp - refunds
+    surplus = income - net_exp
+    ratio = net_exp / income if income > 0 else None
+    review = int((
+        (sub.Type == "Review")
+        | ((sub.Type == "Expense") & (sub.Amount >= 0))
+        | ((sub.Type == "Income") & (sub.Amount <= 0))
+        | ((sub.Type == "Excluded") & (sub.Amount > 0) & ~sub.Category.str.strip().str.lower().isin(REFUNDS))
+    ).sum())
+
+    st.subheader("3 · Monthly averages")
+    a, b, c, d = st.columns(4)
+    a.metric("Monthly income", f"${income:,.2f}")
+    b.metric("Expenses after refunds", f"${net_exp:,.2f}")
+    c.metric("Monthly surplus", f"${surplus:,.2f}")
+    d.metric("Expense / income", f"{ratio:.1%}" if ratio is not None else "N/A")
+    st.caption(
+        f"Gross expenses ${gross_exp:,.2f} − refunds/reimbursements ${refunds:,.2f} "
+        f"= adjusted expenses ${net_exp:,.2f}. {review} transaction(s) require review. "
+        f"Figures are monthly averages over {len(selected)} selected month(s)."
+    )
+    if net_exp < 0:
+        st.warning("Refunds exceed recorded expenses. Verify the transaction classifications.")
+    if review:
+        st.warning("Unresolved or inconsistent transactions remain. Resolve them before relying on the export.")
+
+    st.subheader("4 · Export")
+    csv_data = df.drop(columns="month").copy()
+    csv_data["Date"] = csv_data["Date"].dt.strftime("%Y-%m-%d")
+    csv_bytes = csv_data.to_csv(index=False).encode("utf-8-sig")
+    csv_hash = hashlib.sha256(csv_bytes).hexdigest()
+    if st.session_state.get("csv_fingerprint") != csv_hash:
+        st.session_state.csv_filename = new_filename("SFCU_reviewed_transactions", "csv")
+        st.session_state.csv_fingerprint = csv_hash
+    st.download_button(
+        "Download reviewed transactions (CSV)",
+        data=csv_bytes,
+        file_name=st.session_state.csv_filename,
+        mime="text/csv",
+    )
+
+    st.caption("For the original SFCU Excel layout, upload a **blank** copy of the SFCU loan application workbook.")
+    template = st.file_uploader("Blank SFCU template (.xlsx)", type=["xlsx"], key="template_upload")
+    template_bytes = template.getvalue() if template is not None else None
+    current_fingerprint = fingerprint(df, selected, applicant, note, template_bytes)
+
+    # Never offer a previously prepared workbook after any relevant input changes.
+    if st.session_state.get("excel_fingerprint") != current_fingerprint:
+        for key in ("excel_bytes", "excel_filename", "excel_fingerprint"):
+            st.session_state.pop(key, None)
+
+    if template_bytes is not None:
+        if st.button("Prepare SFCU Expense Ratio Excel"):
             try:
                 with tempfile.TemporaryDirectory() as tmp:
-                    tpath=Path(tmp)/'template.xlsx';tpath.write_bytes(template.getvalue())
-                    txns=[]
-                    for r in df.itertuples(index=False):
-                        txns.append(SimpleNamespace(when=r.Date.to_pydatetime(),description=r.Description,amount=r.Amount,kind=r.Type,category=r.Category,sign_known=True))
-                    out=export_sfcu(txns,selected,Path(tmp),[],applicant,note,template=tpath)
-                    st.session_state['excel_bytes']=Path(out).read_bytes()
-                st.success('Excel export prepared. Review all figures before use.')
-            except Exception as exc: st.error(f'Export could not be created: {exc}')
-    if 'excel_bytes' in st.session_state:
-        st.download_button('Download SFCU Expense Ratio (.xlsx)',st.session_state['excel_bytes'],file_name='SFCU_Expense_Ratio.xlsx',mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-    st.warning('This is a calculation/review aid, not a lending decision system. Independently verify income, expense classifications, statement completeness, and debt obligations.')
+                    template_path = Path(tmp) / "blank_template.xlsx"
+                    template_path.write_bytes(template_bytes)
+                    txns = [
+                        SimpleNamespace(
+                            when=r.Date.to_pydatetime(),
+                            description=r.Description,
+                            amount=float(r.Amount),
+                            kind=r.Type,
+                            category=r.Category,
+                            sign_known=True,
+                        )
+                        for r in df.itertuples(index=False)
+                    ]
+                    output_path = export_sfcu(
+                        txns, selected, Path(tmp), [], applicant, note, template=template_path
+                    )
+                    workbook_bytes = Path(output_path).read_bytes()
+                st.session_state.excel_bytes = workbook_bytes
+                st.session_state.excel_filename = new_filename("SFCU_Expense_Ratio", "xlsx")
+                st.session_state.excel_fingerprint = current_fingerprint
+                st.success("Excel export prepared. Click Prepare again for a new filename.")
+            except Exception as exc:
+                st.error(f"Export could not be created: {exc}")
+    else:
+        st.info("Upload the blank SFCU template to enable the Excel export.")
+
+    if st.session_state.get("excel_fingerprint") == current_fingerprint and "excel_bytes" in st.session_state:
+        st.download_button(
+            "Download SFCU Expense Ratio (.xlsx)",
+            data=st.session_state.excel_bytes,
+            file_name=st.session_state.excel_filename,
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+
+    st.warning(
+        "This demo is a calculation/review aid, not a lending decision system. "
+        "Independently verify income, classifications, statement completeness, and debt obligations."
+    )
 except Exception as exc:
-    st.error(f'Please correct the transaction table: {exc}')
+    st.error(f"Please correct the transaction table: {exc}")
