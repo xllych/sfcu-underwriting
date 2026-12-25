@@ -10,10 +10,11 @@ from uuid import uuid4
 import pandas as pd
 import streamlit as st
 from sfcu_expense_export import export_sfcu
+from pdf_statement_reader import extract_pdf
 
 st.set_page_config(page_title="SFCU | Expense Ratio Review", page_icon="📊", layout="wide")
 st.title("SFCU · Expense Ratio Review")
-st.caption("DEMO ONLY · Use synthetic data or fully de-identified CSVs. Never upload real borrower information to this public app.")
+st.caption("DEMO ONLY · Use synthetic data or fully de-identified files. Never upload real borrower information to this public app.")
 
 COLUMNS = ["Date", "Description", "Amount", "Type", "Category"]
 KINDS = ["Income", "Expense", "Excluded", "Review"]
@@ -151,8 +152,33 @@ with st.sidebar:
     note = st.text_input("Note number", "DEMO-001")
     st.info("Public demo: do not enter identifying names, account numbers, or actual borrower records.")
     if st.button("Reset synthetic sample"):
+        st.session_state.pop("pdf_diagnostics", None)
+        st.session_state.pop("pdf_needs_verification", None)
         replace_case(pd.DataFrame(DEMO, columns=COLUMNS))
         st.rerun()
+
+    st.divider()
+    st.subheader("PDF statements (experimental)")
+    st.caption("Text-based PDFs only. The reader deliberately skips ambiguous amounts rather than guessing.")
+    pdfs = st.file_uploader("Upload synthetic or de-identified PDFs", type=["pdf"], accept_multiple_files=True, key="pdf_upload")
+    year = st.number_input("Year for dates without a year", min_value=2000, max_value=2100, value=2026)
+    if pdfs and st.button("Extract PDF transactions"):
+        try:
+            if len(pdfs)>6: raise ValueError("Upload at most six PDFs per batch.")
+            frames=[]; diagnostics=[]
+            for file in pdfs:
+                if len(file.getvalue())>8_000_000: raise ValueError("Each PDF must be under 8 MB.")
+                frame, info = extract_pdf(file.getvalue(), file.name, int(year))
+                frames.append(frame); diagnostics.append(info)
+            combined = pd.concat(frames, ignore_index=True)
+            if combined.empty: raise ValueError("No unambiguous transactions were extracted. Try a supported text-based PDF or use CSV.")
+            st.session_state.pdf_diagnostics=diagnostics
+            st.session_state.pdf_needs_verification=True
+            st.session_state.pdf_verified=False
+            replace_case(combined)
+            st.rerun()
+        except Exception as exc:
+            st.error(f"PDF extraction failed: {exc}")
 
     uploaded = st.file_uploader(
         "Optional de-identified transactions CSV",
@@ -167,10 +193,22 @@ with st.sidebar:
                 raise ValueError("Missing required columns: " + ", ".join(sorted(missing)))
             validated = normalize(incoming[COLUMNS])
             validated["Date"] = validated["Date"].dt.strftime("%Y-%m-%d")
+            st.session_state.pop("pdf_diagnostics", None)
+            st.session_state.pop("pdf_needs_verification", None)
             replace_case(validated[COLUMNS])
             st.rerun()
         except Exception as exc:
             st.error(f"Could not load CSV: {exc}")
+
+if st.session_state.get("pdf_diagnostics"):
+    st.subheader("PDF extraction audit")
+    for info in st.session_state.pdf_diagnostics:
+        with st.expander(f"{info['filename']}: {info['imported']} imported / {info['dated_lines']} date-like lines", expanded=True):
+            st.write(f"Pages: {info['pages']}. Imported rows are **candidates**, not a verified complete statement.")
+            for warning in info['warnings'][:30]: st.warning(warning)
+            if len(info['warnings'])>30: st.warning(f"{len(info['warnings'])-30} more warnings not shown.")
+    st.error("PDF extraction is experimental. Compare every imported row and missing transaction against the original statement; check statement totals and date coverage.")
+    st.checkbox("I verified the extracted transactions against the original statement(s), corrected missing/incorrect rows, and reconciled totals.", key="pdf_verified")
 
 st.subheader("1 · Review and classify transactions")
 st.write("Edit **Type** and **Category** directly. Expenses are negative; positive refunds/reimbursements are classified as Excluded.")
@@ -260,8 +298,11 @@ try:
         for key in ("excel_bytes", "excel_filename", "excel_fingerprint"):
             st.session_state.pop(key, None)
 
+    pdf_blocked = bool(st.session_state.get("pdf_needs_verification") and not st.session_state.get("pdf_verified",False))
+    if pdf_blocked:
+        st.error("Confirm PDF extraction verification above before preparing Excel.")
     if template_bytes is not None:
-        if st.button("Prepare SFCU Expense Ratio Excel"):
+        if st.button("Prepare SFCU Expense Ratio Excel", disabled=pdf_blocked or review>0):
             try:
                 with tempfile.TemporaryDirectory() as tmp:
                     template_path = Path(tmp) / "blank_template.xlsx"
@@ -290,7 +331,7 @@ try:
     else:
         st.info("Upload the blank SFCU template to enable the Excel export.")
 
-    if st.session_state.get("excel_fingerprint") == current_fingerprint and "excel_bytes" in st.session_state:
+    if not pdf_blocked and review==0 and st.session_state.get("excel_fingerprint") == current_fingerprint and "excel_bytes" in st.session_state:
         st.download_button(
             "Download SFCU Expense Ratio (.xlsx)",
             data=st.session_state.excel_bytes,
